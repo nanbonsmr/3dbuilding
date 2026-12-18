@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Empire State Damper Lab — Standalone 3D Simulator</title>
+  <style>
+    :root { --bg:#0d1422; --panel:rgba(13,20,34,0.92); --line:#334155; --gold:#eab308; --text:#f1f5f9; --muted:#94a3b8; }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    html, body { width:100%; height:100%; overflow:hidden; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,sans-serif; }
+    canvas { display:block; width:100%; height:100%; }
+    .card { position:fixed; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:10px 12px; font-size:12px; z-index:10; }
+    #title { top:12px; left:12px; max-width:340px; }
+    #title h1 { font-size:15px; font-weight:700; }
+    #title p { font-size:11px; color:var(--muted); margin-top:2px; line-height:1.3; }
+    #status { top:12px; right:12px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:flex-end; }
+    .badge { padding:3px 8px; border-radius:5px; font-family:ui-monospace,monospace; font-size:11px; font-weight:700; border:1px solid #10b981; color:#6ee7b7; background:rgba(6,78,59,0.8); }
+    .badge.TIPPING { border-color:#f43f5e; color:#fecdd3; background:rgba(136,19,55,0.85); }
+    .badge.SLIDING { border-color:#f97316; color:#fed7aa; background:rgba(124,45,18,0.85); }
+    .badge.WARNING { border-color:#f59e0b; color:#fde68a; background:rgba(120,53,15,0.85); }
+    button { background:#1e293b; color:var(--text); border:1px solid #475569; border-radius:6px; padding:5px 10px; font-size:11px; cursor:pointer; }
+    button:hover { background:#334155; }
+    button.primary { background:var(--gold); color:#0f172a; border-color:#facc15; font-weight:600; }
+    #dock { bottom:12px; left:50%; transform:translateX(-50%); width:min(940px, calc(100vw - 24px)); max-height:42vh; overflow-y:auto; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:12px; margin-top:8px; }
+    .row { display:flex; justify-content:space-between; font-size:11px; margin-bottom:2px; color:#cbd5e1; }
+    .mono { font-family:ui-monospace,monospace; font-variant-numeric:tabular-nums; }
+    input[type=range] { width:100%; accent-color:var(--gold); margin-bottom:6px; }
+    .btnrow { display:flex; gap:6px; flex-wrap:wrap; margin-top:4px; }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="title" class="card">
+    <h1>Empire State Damper Lab</h1>
+    <p>Standalone Three.js r0.170 simulator · Team addition: Taipei 101-style tuned mass damper (real Empire State Building has none).</p>
+  </div>
+
+  <div id="status" class="card">
+    <span id="badge" class="badge">STABLE</span>
+    <span id="readout" class="mono">Sway 0.0 mm · Pend 0.0°</span>
+    <button id="btnCut">Cutaway</button>
+    <button id="btnFocus">Focus damper</button>
+    <button id="btnNight">Night</button>
+    <button id="btnShake" class="primary">Shake</button>
+  </div>
+
+  <div id="dock" class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+      <strong>Controls (zero-build GitHub Pages edition)</strong>
+      <div class="btnrow">
+        <button id="btnExportStl">Export 215mm STL</button>
+        <button id="btnExportGlb">Export GLB</button>
+        <button id="btnHide">Hide</button>
+      </div>
+    </div>
+    <div id="dockBody" class="grid">
+      <div>
+        <div class="row"><span>Wind speed</span><span id="vWind" class="mono">5.5 m/s</span></div>
+        <input id="wind" type="range" min="0" max="15" step="0.1" value="5.5" />
+        <div class="row"><span>Direction</span><span id="vDir" class="mono">0°</span></div>
+        <input id="dir" type="range" min="0" max="359" step="1" value="0" />
+        <div class="btnrow">
+          <button data-dir="0">0°</button><button data-dir="45">45°</button><button data-dir="90">90°</button>
+          <button id="btnReset">Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="row"><span>Mass + ballast</span><span id="vMass" class="mono">280 g</span></div>
+        <input id="mass" type="range" min="60" max="1000" step="10" value="280" />
+        <div class="row"><span>Width scale</span><span id="vWs" class="mono">1.00×</span></div>
+        <input id="ws" type="range" min="1.0" max="1.6" step="0.05" value="1.0" />
+        <div class="row"><span>Friction μ</span><span id="vFric" class="mono">0.40</span></div>
+        <input id="fric" type="range" min="0.05" max="1.0" step="0.05" value="0.4" />
+      </div>
+      <div>
+        <div class="row"><span>Model f_b (measure it)</span><span id="vFb" class="mono">5.0 Hz</span></div>
+        <input id="fb" type="range" min="1" max="30" step="0.5" value="5.0" />
+        <div class="row"><span>Damper mass ratio μ</span><span id="vMu" class="mono">8.0%</span></div>
+        <input id="mu" type="range" min="0.1" max="10" step="0.1" value="8.0" />
+        <div class="row"><span>Damper piston ζ_p</span><span id="vZp" class="mono">0.16</span></div>
+        <input id="zp" type="range" min="0" max="0.4" step="0.01" value="0.16" />
+        <label style="font-size:11px;display:flex;gap:6px;align-items:center;"><input id="chkDamper" type="checkbox" checked /> Pendulum damper active</label>
+      </div>
+      <div>
+        <div class="mono" style="font-size:11px;line-height:1.55;color:#cbd5e1;" id="statsBox">
+          A = 68.0 cm² · h_cp = 8.6 cm<br/>
+          v_tip = — · v_slide = —<br/>
+          Tuned L = 9.9 mm · Exaggeration 4×
+        </div>
+        <canvas id="graph" width="260" height="72" style="width:100%;height:72px;margin-top:6px;border:1px solid #334155;border-radius:6px;background:#070b14;"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+    import { STLExporter } from 'three/addons/exporters/STLExporter.js';
+    import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+    import { buildTower, updateDamperKinematics, computeTowerDimensions } from './shared/buildTower.mjs';
+
+    const G = 9.80665, RHO = 1.225;
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.shadowMap.enabled = true;
+    document.body.prepend(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xc7daed);
+    scene.fog = new THREE.Fog(0xc7daed, 0.7, 2.2);
+
+    const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.01, 6);
+    camera.position.set(0.24, 0.19, 0.36);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 0.105, 0);
+    controls.enableDamping = true;
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+
+    const hemi = new THREE.HemisphereLight(0xdcebff, 0x5c5346, 0.85);
+    const sun = new THREE.DirectionalLight(0xfff1d6, 1.85);
+    sun.position.set(0.45, 0.65, 0.38);
+    sun.castShadow = true;
+    scene.add(hemi, sun);
+
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(3, 3).rotateX(-Math.PI / 2),
+      new THREE.MeshStandardMaterial({ color: 0x3b424c, roughness: 0.92 })
+    );
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    // Simple Manhattan context blocks
+    const blockMat = new THREE.MeshStandardMaterial({ color: 0x7e8590, roughness: 0.82 });
+    [[-0.17,-0.15,0.08,0.07,0.07],[0.17,-0.15,0.08,0.07,0.06],[-0.18,0.02,0.07,0.08,0.05],[0.18,0.01,0.07,0.08,0.045],[0.02,-0.19,0.12,0.06,0.08]].forEach(([x,z,w,d,h]) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), blockMat);
+      m.position.set(x, h/2, z);
+      m.receiveShadow = true;
+      scene.add(m);
+    });
+
+    let cfg = { wind: 5.5, dir: 0, mass: 0.28, ws: 1.0, fric: 0.4, fb: 5.0, mu: 0.08, zp: 0.16, damper: true, cutaway: false, night: false };
+    let tower = null;
+    const pivotGroup = new THREE.Group();
+    scene.add(pivotGroup);
+
+    const rebuild = () => {
+      if (tower) { pivotGroup.remove(tower.root); tower.dispose(); }
+      tower = buildTower(THREE, { height: 0.215, widthScale: cfg.ws, includeDamper: true, cutaway: cfg.cutaway, night: cfg.night });
+      pivotGroup.add(tower.root);
+    };
+    rebuild();
+
+    let xOn = 0.002, vOn = 0, yOn = 0.002, vyOn = 0, xOff = 0.002, vOff = 0;
+    let tSim = 0, quakeT = -999, failAng = 0;
+    const hist = [];
+
+    const bindRange = (id, key, fmt, div = 1, doRebuild = false) => {
+      const el = document.getElementById(id);
+      const out = document.getElementById('v' + id.charAt(0).toUpperCase() + id.slice(1));
+      el.addEventListener('input', () => {
+        cfg[key] = Number(el.value) / div;
+        if (out) out.textContent = fmt(Number(el.value));
+        if (doRebuild) rebuild();
+      });
+    };
+    bindRange('wind', 'wind', (v) => v.toFixed(1) + ' m/s');
+    bindRange('dir', 'dir', (v) => v + '°');
+    bindRange('mass', 'mass', (v) => v + ' g', 1000);
+    bindRange('ws', 'ws', (v) => v.toFixed(2) + '×', 1, true);
+    bindRange('fric', 'fric', (v) => v.toFixed(2));
+    bindRange('fb', 'fb', (v) => v.toFixed(1) + ' Hz');
+    bindRange('mu', 'mu', (v) => v.toFixed(1) + '%', 100);
+    bindRange('zp', 'zp', (v) => v.toFixed(2));
+
+    document.querySelectorAll('[data-dir]').forEach((b) => b.onclick = () => {
+      cfg.dir = Number(b.dataset.dir);
+      document.getElementById('dir').value = cfg.dir;
+      document.getElementById('vDir').textContent = cfg.dir + '°';
+    });
+    document.getElementById('chkDamper').onchange = (e) => cfg.damper = e.target.checked;
+    document.getElementById('btnCut').onclick = () => { cfg.cutaway = !cfg.cutaway; if (tower) tower.cutawayFrontGroup.visible = !cfg.cutaway; };
+    document.getElementById('btnFocus').onclick = () => {
+      cfg.cutaway = true;
+      if (tower) {
+        tower.cutawayFrontGroup.visible = false;
+        const cy = tower.dims.damperCenterY;
+        controls.target.set(0, cy, 0);
+        camera.position.set(0.05, cy + 0.015, 0.075);
+      }
+    };
+    document.getElementById('btnNight').onclick = () => {
+      cfg.night = !cfg.night;
+      const bg = cfg.night ? 0x162136 : 0xc7daed;
+      scene.background.setHex(bg);
+      scene.fog.color.setHex(bg);
+      hemi.intensity = cfg.night ? 0.32 : 0.85;
+      sun.intensity = cfg.night ? 0.45 : 1.85;
+      if (tower) {
+        tower.materials.spandrel.emissive.setHex(0xffd28a);
+        tower.materials.spandrel.emissiveIntensity = cfg.night ? 0.72 : 0;
+        tower.materials.crownMetal.emissiveIntensity = cfg.night ? 0.7 : 0;
+      }
+    };
+    document.getElementById('btnShake').onclick = () => { quakeT = tSim; };
+    document.getElementById('btnReset').onclick = () => { xOn = 0; vOn = 0; yOn = 0; vyOn = 0; xOff = 0; vOff = 0; failAng = 0; };
+    document.getElementById('btnHide').onclick = (e) => {
+      const body = document.getElementById('dockBody');
+      const hidden = body.style.display === 'none';
+      body.style.display = hidden ? 'grid' : 'none';
+      e.target.textContent = hidden ? 'Hide' : 'Show';
+    };
+
+    const downloadBlob = (blob, name) => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      a.click();
+    };
+    document.getElementById('btnExportStl').onclick = () => {
+      const exp = buildTower(THREE, { height: 0.215, widthScale: cfg.ws, forExport: true });
+      const wrap = new THREE.Group();
+      exp.root.rotation.x = Math.PI / 2;
+      exp.root.scale.setScalar(1000);
+      wrap.add(exp.root);
+      wrap.updateMatrixWorld(true);
+      const dv = new STLExporter().parse(wrap, { binary: true });
+      downloadBlob(new Blob([dv.buffer], { type: 'application/octet-stream' }), 'empire_state_damper_215mm.stl');
+      exp.dispose();
+    };
+    document.getElementById('btnExportGlb').onclick = () => {
+      const exp = buildTower(THREE, { height: 0.215, widthScale: cfg.ws });
+      new GLTFExporter().parse(exp.root, (buf) => {
+        downloadBlob(new Blob([buf], { type: 'model/gltf-binary' }), 'empire_state_damper.glb');
+        exp.dispose();
+      }, console.error, { binary: true });
+    };
+
+    const gCtx = document.getElementById('graph').getContext('2d');
+    let last = performance.now();
+    function loop() {
+      requestAnimationFrame(loop);
+      const now = performance.now();
+      const dt = Math.min(0.04, (now - last) / 1000);
+      last = now;
+      if (!tower) return;
+
+      const dims = tower.dims;
+      const rad = cfg.dir * Math.PI / 180;
+      const Larm = 0.5 * dims.baseW * Math.abs(Math.sin(rad)) + 0.5 * dims.baseD * Math.abs(Math.cos(rad));
+      const area = (dims.shaftW * Math.abs(Math.cos(rad)) + dims.shaftD * Math.abs(Math.sin(rad))) * 0.215 * 0.85;
+      const hcp = 0.088;
+      const fd = 0.5 * RHO * 1.2 * area * cfg.wind * cfg.wind;
+      const vTip = Math.sqrt((2 * cfg.mass * G * Larm) / (RHO * 1.2 * area * hcp));
+      const vSlide = Math.sqrt((2 * cfg.fric * cfg.mass * G) / (RHO * 1.2 * area));
+      const status = fd * hcp > cfg.mass * G * Larm ? 'TIPPING' : fd > cfg.fric * cfg.mass * G ? 'SLIDING' : (Math.min(vTip, vSlide) < cfg.wind * 1.2 ? 'WARNING' : 'STABLE');
+
+      const wb = 2 * Math.PI * cfg.fb;
+      const Ltuned = G / (wb * wb);
+      const wp = Math.sqrt(G / Math.max(0.002, Ltuned));
+      const aG = (tSim - quakeT >= 0 && tSim - quakeT < 2.8) ? 3.5 * Math.sin(2 * Math.PI * cfg.fb * (tSim - quakeT)) * Math.sin(Math.PI * (tSim - quakeT) / 2.8) : 0;
+      const fW = (fd / Math.max(0.05, cfg.mass)) * (1 + 0.25 * Math.sin(tSim * 3.1));
+
+      const sub = 6, h = (dt * 0.3) / sub;
+      for (let i = 0; i < sub; i++) {
+        const coup = cfg.damper ? (wp * wp * (yOn - xOn) + 2 * cfg.zp * wp * (vyOn - vOn)) : 0;
+        const axOn = -wb * wb * xOn - 2 * 0.018 * wb * vOn + cfg.mu * coup + fW - aG;
+        const ayOn = -coup - aG;
+        vOn += axOn * h; xOn += vOn * h;
+        if (cfg.damper) { vyOn += ayOn * h; yOn += vyOn * h; } else { yOn = xOn; vyOn = vOn; }
+        const axOff = -wb * wb * xOff - 2 * 0.018 * wb * vOff + fW - aG;
+        vOff += axOff * h; xOff += vOff * h;
+      }
+      tSim += dt * 0.3;
+
+      failAng = status === 'TIPPING' ? Math.min(1.1, failAng + dt * 1.4) : failAng * 0.92;
+      pivotGroup.rotation.z = -failAng * Math.sin(rad);
+      pivotGroup.rotation.x = -failAng * Math.cos(rad);
+      tower.upperBodyGroup.position.x = xOn * 4 * Math.cos(rad);
+      tower.damperGroup.position.copy(tower.upperBodyGroup.position);
+      updateDamperKinematics(tower.damperRefs, THREE, (yOn - xOn) * 4, 0, dims.maxSwingRadius * 0.95);
+      tower.cutawayEdgeGroup.visible = cfg.cutaway;
+
+      hist.push({ on: xOn * 1000, off: xOff * 1000 });
+      if (hist.length > 90) hist.shift();
+
+      const badge = document.getElementById('badge');
+      badge.textContent = status;
+      badge.className = 'badge ' + status;
+      document.getElementById('readout').textContent = `Sway ${Math.abs(xOn * 1000).toFixed(2)} mm · Pend ${((Math.atan2(Math.abs(yOn - xOn), Ltuned) * 180) / Math.PI).toFixed(1)}°`;
+      document.getElementById('statsBox').innerHTML = `A = ${(area * 1e4).toFixed(1)} cm² · h_cp = ${(hcp * 100).toFixed(1)} cm<br/>v_tip = ${vTip.toFixed(1)} m/s · v_slide = ${vSlide.toFixed(1)} m/s<br/>Tuned L = ${(Ltuned * 1000).toFixed(1)} mm · Exaggeration 4×`;
+
+      // Tiny sparkline comparison graph
+      gCtx.clearRect(0, 0, 260, 72);
+      const maxA = Math.max(0.5, ...hist.map((p) => Math.max(Math.abs(p.on), Math.abs(p.off))));
+      const drawLine = (key, col) => {
+        gCtx.strokeStyle = col; gCtx.lineWidth = 1.6; gCtx.beginPath();
+        hist.forEach((p, i) => {
+          const px = (i / 89) * 260;
+          const py = 36 - (p[key] / maxA) * 30;
+          if (i === 0) gCtx.moveTo(px, py); else gCtx.lineTo(px, py);
+        });
+        gCtx.stroke();
+      };
+      drawLine('off', '#fb7185');
+      drawLine('on', '#facc15');
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+    loop();
+  </script>
+</body>
+</html>

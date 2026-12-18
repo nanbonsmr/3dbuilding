@@ -1,0 +1,6 @@
+{
+  "name": "Empire State Damper Lab",
+  "description": "Interactive 3D wind and earthquake simulator for a 21.5 cm Empire State Building physics model with an added Taipei 101-style tuned mass damper, printable STL/GLB exports, and SIT Physics 1 lab docs.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
